@@ -38,10 +38,12 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:10px 16px;margin:16px 0}dt{co
 @media print{header,nav,.noprint{display:none!important}body{background:#fff}.card{margin:0}}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
 #pad{touch-action:none;background:#fff;border:1px dashed #888;border-radius:8px;max-width:100%}
+#toast:not(:empty){position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));background:#1b2418;color:#fff;padding:12px;border-radius:10px;z-index:9}body.busy main{pointer-events:none;opacity:.5}
 </style></head><body>
 <header><div class="brand"><img alt="Logo"><div><h1 id="org"></h1><p>njanngen, ndewren, mballonndiren</p></div></div><div id="who"></div></header>
-<main id="app"></main>
+<div id="toast" role="status"></div><main id="app"></main>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script>
 const ORG='Association Dewran / BF',KEY='dewran-demo-v1',LOGO=document.querySelector('link[rel=icon]').href;
 const CATS=['Élève ou étudiant','Travailleur'],STATS=['Actif','Suspendu','Désactivé'];
@@ -59,9 +61,7 @@ function seed(){
   const p=(n,m,months,amount,niveau,mode,an)=>({ref:'REC-00000'+n,m,year:YEAR,months,amount,niveau,mode,an,date:YEAR+'-01-20'});
   return{sections,members,pay:[p(1,1,12,3600,0,'Espèces',true),p(2,2,12,10000,0,'Orange Money',true),p(3,3,6,1800,1,'Espèces',false)]};
 }
-let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{}
-db=db||seed();
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch{}};
+let db={sections:[],sid:[],members:[],pay:[],ops:[],acts:[],dem:[],res:[],base:'cot'},uid=null;
 let user=null,view='home',cur=null,query='',voiding=null,aid=null,vop=null,tl='nat',rk='Membres',sg=null,drawn=false,rc=null,an=String(YEAR);
 const mid=n=>'MEM-'+String(n).padStart(6,'0');
 const isBen=m=>m.debut&&m.debut<=today&&(!m.fin||m.fin>=today);
@@ -117,6 +117,7 @@ const adhForm=()=>`<h2>Demande d’adhésion</h2><p class="mut">La section valid
 const pending=()=>{const l=db.dem.filter(d=>d.statut==='En attente'&&(user.nat||d.section===user.section));
   return l.length?`<h2>Demandes en attente (${l.length})</h2>`+l.map(d=>{const dup=db.members.some(m=>dkey(m)===dkey(d));return `<p>${esc(d.prenom+' '+d.nom)}, ${fr(d.naissance)}, ${esc(d.tel)}<br><span class="mut">${esc(db.sections[d.section])}${dup?' : déjà membre':''}</span><br>${dup?'':`<button class="pri" data-a="accept" data-v="${d.id}">Valider</button> `}<button data-a="refuse" data-v="${d.id}">Refuser</button></p>`}).join(''):''};
 const FORMS={
+  async login(v){const{error}=await SB.auth.signInWithPassword(v);if(error)return say('Connexion refusée : vérifiez l’e-mail et le mot de passe.');view='home';await boot()},
   res(v){db.res.push({...v,niveau:user.nat?(v.niveau==='nat'?'nat':+v.niveau):user.section,id:db.res.length+1});save();render()},
   adh(v){if(v.naissance>today)return say('La date de naissance est dans le futur.');
     db.dem.push({...v,section:+v.section,id:db.dem.length+1,statut:'En attente'});save();
@@ -201,9 +202,9 @@ const views={
 function filter(){const s=view==='members'||view==='res'?norm(query):'';document.querySelectorAll('[data-a=open],[data-f]').forEach(r=>r.hidden=!norm(r.textContent).includes(s))}
 function render(){
   $('#org').textContent=ORG;$('header img').src=LOGO;
-  $('#who').innerHTML=user?`${esc(user.nat?'Bureau national':db.sections[user.section])} <button data-a="out">Changer de profil</button>`:'';
+  $('#who').innerHTML=user?`${esc(user.nat?'Bureau national':db.sections[user.section])} <button data-a="out">Se déconnecter</button>`:'';
   if(!user&&view==='adh'){$('#app').innerHTML=adhForm();return}
-  if(!user){$('#app').innerHTML=`<img class="hero" src="${LOGO}" alt=""><h2>Choisissez un accès</h2><p class="mut">Version de démonstration avec des membres fictifs. N’y saisissez pas de vraies personnes.</p><button class="row pri" data-a="ben">Entrer comme bureau national</button>${sel('s','Section',secs(),0)}<button class="row" data-a="sec">Entrer comme responsable de cette section</button><button class="row" data-a="go" data-v="adh">Demander à adhérer</button>`;return}
+  if(!user){$('#app').innerHTML=`<img class="hero" src="${LOGO}" alt=""><form id="login">${inp('email','E-mail','','email','required')}${inp('password','Mot de passe','','password','required')}<button class="pri">Se connecter</button></form><p id="msg" role="alert"></p><button class="row" data-a="go" data-v="adh">Demander à adhérer</button>`;return}
   const tabs=[['home','Tableau de bord'],['members','Membres'],['cotis','Cotisations'],['acts','Activités'],['tres','Trésorerie'],['res','Ressources'],['rap','Rapports'],...(user.nat?[['sections','Sections']]:[])];
   $('#app').innerHTML=`<nav>${tabs.map(([v,t])=>`<button data-a="go" data-v="${v}" class="${view===v?'pri':''}">${t}</button>`).join('')}</nav>`+views[view]();
   filter();
@@ -211,7 +212,7 @@ function render(){
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-a]');if(!b)return;const{a,v}=b.dataset;
   if(a==='ben'||a==='sec'){user=a==='ben'?{nat:true}:{section:+$('[name=s]').value};view='home';query=''}
-  if(a==='out')user=null;
+  if(a==='out'){SB.auth.signOut().then(()=>location.reload());return}
   if(a==='go'){view=v;query=''}
   if(a==='new'){cur=null;view='form'}
   if(a==='open'){cur=+v;view='fiche'}
@@ -291,5 +292,69 @@ document.addEventListener('pointerdown',e=>{if(e.target.id!=='pad')return;pen=tr
 document.addEventListener('pointermove',e=>{if(!pen||e.target.id!=='pad')return;const c=e.target.getContext('2d');c.lineTo(...at(e));c.stroke();drawn=true});
 document.addEventListener('pointerup',()=>pen=false);
 document.addEventListener('pointercancel',()=>pen=false);
-render();
+const SB=window.supabase?.createClient('https://aqxmqhxuvetscpowrrnx.supabase.co','sb_publishable_N5kmb4EDHV0zFPBUgUwziQ_LDBJmMN8');
+const toast=t=>{$('#toast').textContent=t;setTimeout(()=>$('#toast').textContent='',5000)};
+const SID=i=>i==='nat'||i==null?null:db.sid[i],IDX=id=>id==null?'nat':db.sid.indexOf(id),nul=v=>v||null;
+async function q(p){const{data,error}=await p;if(error)throw error;return data}
+async function all(t,order='id'){let out=[];for(let i=0;;i+=1000){const d=await q(SB.from(t).select('*').order(order).range(i,i+999));out.push(...d);if(d.length<1000)return out}}
+let snap=new Map(),secSnap=[],baseSnap='cot',queue=Promise.resolve();
+const mark=()=>{snap=new Map();[db.members,db.pay,db.ops,db.acts,db.dem,db.res].flat().forEach(o=>snap.set(o,JSON.stringify(o)));secSnap=[...db.sections];baseSnap=db.base};
+const mrow=m=>{const r={section_id:SID(m.section)};for(const k of ['prenom','nom','sexe','naissance','categorie','statut','adhesion','tel','adresse','profession','fonction','debut','fin','photo','carte'])if(m[k]!==undefined)r[k]=['naissance','adhesion','debut','fin','carte','photo','sexe'].includes(k)?nul(m[k]):m[k]??'';return r};
+const diff=(a,b)=>Object.fromEntries(Object.entries(b).filter(([k,v])=>a[k]!==v));
+async function load(){
+  const[sec,mem,his,pay,ops,acts,pres,dem,res,reg,pro]=await Promise.all([all('sections'),all('membres'),all('historique'),all('paiements'),all('operations'),all('activites'),all('presences','activite_id'),all('demandes'),all('ressources'),all('reglages'),all('profils','user_id')]);
+  db.sid=sec.map(x=>x.id);db.sections=sec.map(x=>x.nom);db.base=reg[0]?.base||'cot';
+  db.members=mem.map(m=>({...m,n:m.id,section:IDX(m.section_id),h:[]}));
+  const byId=new Map(db.members.map(m=>[m.n,m])),name=id=>pro.find(p=>p.user_id===id)?.nom||'un responsable';
+  for(const h of his)byId.get(h.membre_id)?.h.push([h.le.slice(0,10),h.evenement]);
+  db.pay=pay.map(p=>({id:p.id,ref:'REC-'+String(p.id).padStart(6,'0'),m:p.membre_id,year:p.annee,months:p.mois,an:p.an,amount:p.montant,niveau:IDX(p.section_id),mode:p.moyen,date:p.le,off:p.annule}));
+  for(const p of db.pay)byId.get(p.m)?.h.push([p.date,`Paiement ${p.ref} : ${F(p.amount)}${p.off?' (annulé : '+p.off+')':''}`]);
+  db.members.forEach(m=>m.h.sort((a,b)=>a[0].localeCompare(b[0])));
+  db.ops=ops.map(o=>({id:o.id,niveau:IDX(o.section_id),type:o.nature,cat:o.categorie,montant:o.montant,date:o.le,tiers:o.tiers,motif:o.motif,off:o.annule,par:name(o.saisi_par)}));
+  db.acts=acts.map(a=>{const l=pres.filter(p=>p.activite_id===a.id);return{id:a.id,niveau:IDX(a.section_id),titre:a.titre,type:a.type,desc:a.description,date:a.le,heure:a.heure,lieu:a.lieu,resp:a.responsable,statut:a.statut,present:l.map(p=>p.membre_id),sig:Object.fromEntries(l.filter(p=>p.signature).map(p=>[p.membre_id,p.signature]))}});
+  db.dem=dem.map(d=>({...d,section:IDX(d.section_id)}));
+  db.res=res.map(r=>({...r,niveau:IDX(r.section_id),off:r.retire}));
+  mark();
+  const me=pro.find(p=>p.user_id===uid&&p.actif);
+  user=me?{nat:['admin','ben'].includes(me.role),section:IDX(me.section_id),role:me.role}:null;
+  return !!me;
+}
+function save(){
+  const jobs=[],T=t=>SB.from(t),isNew=o=>!snap.has(o),old=o=>JSON.parse(snap.get(o)),chg=o=>snap.has(o)&&JSON.stringify(o)!==snap.get(o);
+  db.sections.forEach((nom,i)=>{if(i>=secSnap.length)jobs.push(()=>q(T('sections').insert({nom})));else if(nom!==secSnap[i]){const id=db.sid[i];jobs.push(()=>q(T('sections').update({nom}).eq('id',id)))}});
+  for(const m of db.members){
+    if(isNew(m))jobs.push(async()=>{const d=await q(T('membres').insert(mrow(m)).select('id').single());if(cur===m.n)cur=d.id});
+    else if(chg(m)){const c=diff(mrow(old(m)),mrow(m));if(Object.keys(c).length)jobs.push(()=>q(T('membres').update(c).eq('id',m.n)))}
+  }
+  for(const p of db.pay)if(isNew(p))jobs.push(()=>q(T('paiements').insert({membre_id:p.m,annee:p.year,mois:p.months,an:!!p.an,moyen:p.mode})));else if(chg(p))jobs.push(()=>q(T('paiements').update({annule:p.off}).eq('id',p.id)));
+  for(const o of db.ops)if(isNew(o))jobs.push(()=>q(T('operations').insert({section_id:SID(o.niveau),nature:o.type,categorie:o.cat||'',montant:o.montant,le:o.date,tiers:o.tiers,motif:o.motif||''})));else if(chg(o))jobs.push(()=>q(T('operations').update({annule:o.off}).eq('id',o.id)));
+  for(const a of db.acts){
+    if(isNew(a)){jobs.push(()=>q(T('activites').insert({section_id:SID(a.niveau),titre:a.titre,type:a.type,description:a.desc||'',le:a.date,heure:a.heure||'',lieu:a.lieu||'',responsable:a.resp||''})));continue}
+    if(!chg(a))continue;const b=old(a),P=()=>T('presences');
+    if(a.statut!==b.statut)jobs.push(()=>q(T('activites').update({statut:a.statut}).eq('id',a.id)));
+    for(const n of a.present)if(!b.present.includes(n))jobs.push(()=>q(P().insert({activite_id:a.id,membre_id:n})));
+    for(const n of b.present)if(!a.present.includes(n))jobs.push(()=>q(P().delete().eq('activite_id',a.id).eq('membre_id',n)));
+    for(const[n,g]of Object.entries(a.sig||{}))if(g!==b.sig?.[n])jobs.push(()=>q(P().update({signature:g}).eq('activite_id',a.id).eq('membre_id',+n)));
+  }
+  for(const d of db.dem)if(isNew(d))jobs.push(()=>q(T('demandes').insert({section_id:SID(d.section),prenom:d.prenom,nom:d.nom,naissance:d.naissance,sexe:d.sexe,tel:d.tel,profession:d.profession||'',categorie:d.categorie})));else if(chg(d))jobs.push(()=>q(T('demandes').update({statut:d.statut}).eq('id',d.id)));
+  for(const r of db.res)if(isNew(r))jobs.push(()=>q(T('ressources').insert({section_id:SID(r.niveau),nom:r.nom,tel:r.tel||'',adresse:r.adresse||'',profession:r.profession||'',domaine:r.domaine||'',competences:r.competences||''})));else if(chg(r))jobs.push(()=>q(T('ressources').update({retire:!!r.off}).eq('id',r.id)));
+  if(db.base!==baseSnap){const base=db.base;jobs.push(()=>q(T('reglages').update({base}).eq('id',1)))}
+  mark();
+  if(!jobs.length)return;
+  document.body.classList.add('busy');
+  queue=queue.then(async()=>{let err='';
+    try{for(const job of jobs)await job()}catch(e){err=e.code==='23505'?'Déjà enregistré.':e.code==='42501'?'Action non autorisée pour votre rôle.':'Erreur : '+e.message}
+    try{if(user){await load();render()}else if(err&&view==='adh')$('#app').innerHTML='<h2>Demande non envoyée</h2><button data-a="go" data-v="adh">Réessayer</button>'}catch(e){err='Erreur : '+e.message}
+    document.body.classList.remove('busy');toast(err||'Enregistré.')});
+}
+async function boot(){
+  if(!SB){render();return toast('Connexion internet nécessaire.')}
+  try{
+    const{data}=await SB.auth.getSession();
+    if(data.session){uid=data.session.user.id;if(!await load())toast('Compte sans accès : contactez l’administrateur.')}
+    else{const sec=await all('sections');db.sid=sec.map(x=>x.id);db.sections=sec.map(x=>x.nom);mark()}
+  }catch(e){toast('Base injoignable : '+e.message)}
+  render();
+}
+boot();
 </script></body></html>
