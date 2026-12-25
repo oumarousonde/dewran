@@ -33,7 +33,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:10px 16px;margin:16px 0}dt{co
 .ch{display:flex;gap:8px;align-items:center;background:#1e5b28;color:#fff;padding:6px 12px;border-bottom:4px solid #f7d600;font-size:11px}.ch img{width:36px;height:36px;border-radius:6px;background:#fff}.ch b{font-size:13px}
 .cb{display:flex;gap:10px;padding:10px 12px;flex:1;font-size:11px}.cb p{margin:4px 0}.nm{font:700 14px 'Bricolage Grotesque',sans-serif}
 .ph{width:72px;height:90px;flex:none;border-radius:8px;background:#e9eee4;display:grid;place-items:center;object-fit:cover}
-.qr{width:64px;height:64px;flex:none;align-self:flex-end;image-rendering:pixelated}
+.qr{width:72px;height:72px;flex:none;align-self:flex-end;image-rendering:pixelated}
 .cf{display:flex;justify-content:space-between;align-items:center;padding:0 12px 10px;font-size:10px}
 @media print{header,nav,.noprint{display:none!important}body{background:#fff}.card{margin:0}}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
@@ -82,7 +82,7 @@ const left=(m,y)=>Math.max(0,13-start(m,y)-paid(m,y));
 const late=m=>m.statut==='Actif'?span(m).reduce((t,y)=>t+owed(m,y),0):0;
 const can=p=>user.nat||p.niveau===user.section;
 const status=m=>m.statut!=='Actif'?m.statut:late(m)?`En retard de ${late(m)} mois (${F(late(m)*RATES[m.categorie].mois)})`:'À jour';
-function payBlock(m){
+function payBlock(m){if(!P().f)return'';
   const r=RATES[m.categorie],y=target(m),n=left(m,y),allowed=user.nat||!isBen(m);
   const options=[...(paid(m,y)?[]:[['an','Année complète : '+F(r.an)]]),...Array.from({length:n},(_,i)=>[i+1,`${i+1} mois : ${F((i+1)*r.mois)}`])];
   return `<h2>Cotisation ${y}</h2><p><b>${status(m)}</b></p><p>${MOIS.map((nom,i)=>i+1<start(m,y)?'':`<span class="${i+1<start(m,y)+paid(m,y)?'id':'mut'}">${nom}</span> `).join('')}</p><p>Total versé : ${F(db.pay.filter(p=>p.m===m.n&&!p.off).reduce((a,p)=>a+p.amount,0))}</p>`
@@ -117,6 +117,8 @@ const adhForm=()=>`<h2>Demande d’adhésion</h2><p class="mut">La section valid
 const pending=()=>{const l=db.dem.filter(d=>d.statut==='En attente'&&(user.nat||d.section===user.section));
   return l.length?`<h2>Demandes en attente (${l.length})</h2>`+l.map(d=>{const dup=db.members.some(m=>dkey(m)===dkey(d));return `<p>${esc(d.prenom+' '+d.nom)}, ${fr(d.naissance)}, ${esc(d.tel)}<br><span class="mut">${esc(db.sections[d.section])}${dup?' : déjà membre':''}</span><br>${dup?'':`<button class="pri" data-a="accept" data-v="${d.id}">Valider</button> `}<button data-a="refuse" data-v="${d.id}">Refuser</button></p>`}).join(''):''};
 const FORMS={
+  async compte(v){say('Création…');const{error}=await SB.functions.invoke('creer-compte',{body:{email:v.email,mot_de_passe:v.mot_de_passe,nom:v.nom,role:v.role,section_id:v.role.startsWith('ben_')?null:db.sid[+v.section]}});
+    if(error)return say('Compte non créé : vérifiez l’e-mail (déjà utilisé ?) et le mot de passe.');await load();render();toast('Compte créé.')},
   async login(v){const{error}=await SB.auth.signInWithPassword(v);if(error)return say('Connexion refusée : vérifiez l’e-mail et le mot de passe.');view='home';await boot()},
   res(v){db.res.push({...v,niveau:user.nat?(v.niveau==='nat'?'nat':+v.niveau):user.section,id:db.res.length+1});save();render()},
   adh(v){if(v.naissance>today)return say('La date de naissance est dans le futur.');
@@ -148,12 +150,15 @@ const RAP={
   'Présences':()=>[['Date','Activité','Membre','Présence','Signature'],...db.acts.filter(x=>seen(x)&&x.date.startsWith(an)).flatMap(x=>mine().filter(m=>(x.niveau==='nat'||m.section===x.niveau)&&m.statut==='Actif').map(m=>[fr(x.date),x.titre,m.prenom+' '+m.nom,x.present.includes(m.n)?'Présent':'Absent',x.sig?.[m.n]?'Oui':'Non']))],
   'Historique':()=>[['Date','Identifiant','Membre','Événement'],...mine().flatMap(m=>m.h.map(([d,t])=>[fr(d),mid(m.n),m.prenom+' '+m.nom,t]))]
 };
+const ROLES={ben_president:'Président du BEN',ben_secretaire:'Secrétaire du BEN',ben_tresorier:'Trésorier du BEN',responsable:'Président de section',secretaire:'Secrétaire de section',tresorier:'Trésorier de section',admin:'Administrateur'};
 const views={
+  comptes(){return `<h2>Comptes</h2><form id="compte">${inp('nom','Nom et prénom','','text','required')}${inp('email','E-mail','','email','required')}${inp('mot_de_passe','Mot de passe provisoire (8 caractères ou plus)','','text','required minlength="8"')}${sel('role','Rôle',Object.entries(ROLES).slice(0,6),'responsable')}${sel('section','Section',secs(),0)}<button class="pri">Créer le compte</button></form><p id="msg" role="alert"></p>`
+    +db.profils.map(p=>`<p><b>${esc(p.nom)}</b><br><span class="mut">${ROLES[p.role]}${p.section_id?', '+esc(db.sections[IDX(p.section_id)]):''}${p.actif?'':' (désactivé)'}</span><br>${p.user_id===uid?'':`<button data-a="actif" data-v="${esc(p.user_id)}">${p.actif?'Désactiver':'Réactiver'}</button>`}</p>`).join('')},
   recu(){const m=mine().find(x=>x.n===cur),p=db.pay.find(x=>x.ref===rc);if(!m||!p||p.m!==m.n||p.off)return views.fiche();
     return `<div class="card"><div class="ch"><img src="${LOGO}" alt=""><div><b>${ORG}</b><br>Reçu ${p.ref}</div></div><div class="cb"><div><div class="nm">${F(p.amount)}</div><p>Reçu de ${esc(m.prenom+' '+m.nom)} (${mid(m.n)})<br>Cotisation : ${p.an?'année':p.months+' mois'} ${p.year}<br>${p.mode}, le ${fr(p.date)}<br>${esc(lvl(p.niveau))}</p></div></div></div><div class="noprint">${window.self===window.top?'<button data-a="print">Imprimer / PDF</button> ':''}<button data-a="open" data-v="${m.n}">Retour à la fiche</button></div>`},
   res(){return `<nav><input id="q" placeholder="Chercher une compétence" aria-label="Chercher" value="${esc(query)}"></nav><form id="res">${inp('nom','Nom et prénom','','text','required')}${inp('tel','Téléphone','','tel')}${inp('profession','Profession','')}${inp('adresse','Adresse','')}${inp('domaine','Domaine d’expertise','','text','required')}${inp('competences','Compétences','')}${user.nat?sel('niveau','Rattachement',[['nat','National'],...secs()],'nat'):''}<button class="pri">Ajouter</button></form>`
     +db.res.filter(x=>!x.off&&seen(x)).map(x=>`<p data-f><b>${esc(x.nom)}</b>, ${esc(x.domaine)}<br><span class="mut">${esc([x.competences,x.profession,x.tel,x.adresse,lvl(x.niveau)].filter(Boolean).join(', '))}</span><br>${can(x)?`<button data-a="delres" data-v="${x.id}">Retirer</button>`:''}</p>`).join('')},
-  rap(){return `<nav>${Object.keys(RAP).map(k=>`<button data-a="rap" data-v="${k}" class="${rk===k?'pri':''}">${k}</button>`).join('')}</nav>`
+  rap(){return `<nav>${Object.keys(RAP).filter(k=>P().f||!['Bilan','Cotisations','Recettes et dépenses','Reversements'].includes(k)).map(k=>`<button data-a="rap" data-v="${k}" class="${rk===k?'pri':''}">${k}</button>`).join('')}</nav>`
     +(window.self===window.top?'<nav><button data-a="csv">Excel</button><button data-a="print">Imprimer / PDF</button></nav>':'')+sel('an','Année',same(years()),an).replace('<select','<select id="an"')+tbl(RAP[rk]())},
   acts(){return `<form id="act">${inp('titre','Titre de l’activité','','text','required')}${sel('type','Type',same(ACT),ACT[0])}${inp('date','Date','','date','required')}${inp('heure','Heure','','time')}${inp('lieu','Lieu','')}${inp('resp','Responsable','')}${inp('desc','Description','')}${user.nat?sel('niveau','Organisée par',[['nat','National'],...secs()],'nat'):''}<button class="pri">Ajouter l’activité</button></form>`
     +db.acts.filter(seen).sort((a,b)=>b.date.localeCompare(a.date)).map(x=>`<button class="row" data-a="act" data-v="${x.id}"><span>${esc(x.titre)}<br><span class="mut">${fr(x.date)}, ${esc(lvl(x.niveau))}</span></span><span class="mut">${x.statut}</span></button>`).join('')},
@@ -161,7 +166,7 @@ const views={
     const l=mine().filter(m=>(x.niveau==='nat'||m.section===x.niveau)&&m.statut==='Actif'),here=m=>x.present.includes(m.n);
     return `<h2>${esc(x.titre)}</h2><p>${esc(x.type)}, ${fr(x.date)} ${esc(x.heure)} ${esc(x.lieu)}<br>Organisée par : ${esc(lvl(x.niveau))}. Responsable : ${esc(x.resp||'—')}<br>${esc(x.desc||'')}</p>`
     +(user.nat||x.niveau===user.section?`<nav>${STA.map(t=>`<button data-a="ast" data-v="${t}" class="${x.statut===t?'pri':''}">${t}</button>`).join('')}</nav>`:'')
-    +`<h2>Présences : ${l.filter(here).length} sur ${l.length}</h2>`+l.map(m=>`<button class="row" data-a="pres" data-v="${m.n}"><span>${esc(m.prenom+' '+m.nom)}</span><span class="${here(m)?'id':'mut'}">${here(m)?'Présent':'Absent'}</span></button>${here(m)?(x.sig?.[m.n]?`<img src="${x.sig[m.n]}" alt="Signature" width="150" style="background:#fff"> `:'')+`<button data-a="sign" data-v="${m.n}">Faire signer</button>`+(sg===m.n?'<p><canvas id="pad" width="300" height="120"></canvas><br><button class="pri" data-a="oksign">Enregistrer la signature</button></p>':''):''}`).join('')+'<p id="msg" role="alert"></p>'},
+    +`<h2>Présences : ${l.filter(here).length} sur ${l.length}</h2>`+l.map(m=>`<button class="row" data-a="pres" data-v="${m.n}"><span>${esc(m.prenom+' '+m.nom)}</span><span class="${here(m)?'id':'mut'}">${here(m)?'Présent':'Absent'}</span></button>${here(m)?(x.sig?.[m.n]?`<img src="${esc(x.sig[m.n])}" alt="Signature" width="150" style="background:#fff"> `:'')+`<button data-a="sign" data-v="${m.n}">Faire signer</button>`+(sg===m.n?'<p><canvas id="pad" width="300" height="120"></canvas><br><button class="pri" data-a="oksign">Enregistrer la signature</button></p>':''):''}`).join('')+'<p id="msg" role="alert"></p>'},
   tres(){const n=user.nat?tl:user.section,c=cot(n),r=tot(o=>o.niveau===n&&REC.includes(o.type))+(n==='nat'?tot(o=>o.type==='Reversement'):0),d=tot(o=>o.niveau===n&&o.type==='Dépense')+(n==='nat'?0:tot(o=>o.niveau===n&&o.type==='Reversement'));
     return (user.nat?sel('tl','Trésorerie de',[['nat','National'],...secs()],tl).replace('<select','<select id="tl"')+sel('base','Base des 30 %',[['cot','Cotisations seules'],['rec','Cotisations et autres recettes']],db.base).replace('<select','<select id="base"'):'')
     +`<div class="big">${F(c+r-d)}</div><p>Solde. Cotisations : ${F(c)}. Autres recettes : ${F(r)}. Dépenses : ${F(d)}.</p>`
@@ -170,9 +175,9 @@ const views={
     +db.ops.filter(o=>o.niveau===n).reverse().map(o=>`<p>${o.type}${o.cat?' ('+esc(o.cat)+')':''} : ${F(o.montant)}, ${fr(o.date)}, ${esc(o.tiers)}<br><span class="mut">${esc(o.motif)} (saisi par ${esc(o.par)})${o.off?' Annulée : '+esc(o.off):''}</span> ${!o.off&&(user.nat||o.type!=='Reversement')?`<button data-a="voidop" data-v="${o.id}">Annuler</button>`:''}</p>`+(vop===o.id?cancel('voidop'):'')).join('')},
   card(){const m=mine().find(x=>x.n===cur);if(!m)return views.members();
     const ok=m.statut==='Actif';let qr='';
-    if(ok&&window.qrcode){const q=qrcode(0,'M');q.addData('DEWRAN-BF '+mid(m.n));q.make();qr=`<img class="qr" alt="QR code" src="${q.createDataURL(4,4)}">`}
+    if(ok&&window.qrcode){const q=qrcode(0,'M');q.addData(location.origin+location.pathname+'#v='+m.jeton);q.make();qr=`<img class="qr" alt="QR code" src="${q.createDataURL(4,4)}">`}
     return (ok?'':`<p id="msg">Carte non valide : membre ${m.statut.toLowerCase()}.</p>`)
-    +`<div class="card"><div class="ch"><img src="${LOGO}" alt=""><div><b>${ORG}</b><br>Carte de membre</div></div><div class="cb">${m.photo?`<img class="ph" src="${m.photo}" alt="Photo du membre">`:'<div class="ph">Photo</div>'}<div style="flex:1;min-width:0"><div class="nm">${esc(m.prenom+' '+m.nom)}</div><p>Profession : ${esc(m.profession||'—')}<br>Section : ${esc(db.sections[m.section])}<br>Fonction : ${esc(m.fonction||'Membre')}</p></div>${qr}</div><div class="cf"><span class="id">${mid(m.n)}</span><span>${ok&&m.carte?'Délivrée le '+fr(m.carte):''}</span></div></div>`
+    +`<div class="card"><div class="ch"><img src="${LOGO}" alt=""><div><b>${ORG}</b><br>Carte de membre</div></div><div class="cb">${m.photo?`<img class="ph" src="${esc(m.photo)}" alt="Photo du membre">`:'<div class="ph">Photo</div>'}<div style="flex:1;min-width:0"><div class="nm">${esc(m.prenom+' '+m.nom)}</div><p>Profession : ${esc(m.profession||'—')}<br>Section : ${esc(db.sections[m.section])}<br>Fonction : ${esc(m.fonction||'Membre')}</p></div>${qr}</div><div class="cf"><span class="id">${mid(m.n)}</span><span>${ok&&m.carte?'Délivrée le '+fr(m.carte):''}</span></div></div>`
     +`<div class="noprint"><label>Photo du membre<input id="photo" type="file" accept="image/*"></label>${ok?'<button data-a="renew">Renouveler la carte</button> ':''}${ok&&window.self===window.top?'<button data-a="print">Imprimer / PDF</button> ':''}<button data-a="open" data-v="${m.n}">Retour à la fiche</button></div>`},
   cotis(){
     const actifs=mine().filter(m=>m.statut==='Actif'&&(user.nat||!isBen(m))),retard=actifs.filter(late).sort((a,b)=>late(b)-late(a));
@@ -188,7 +193,7 @@ const views={
       ['30 % dus en '+YEAR,F(sn.reduce((t,n)=>t+due(n),0))],['30 % reversés',F(sn.reduce((t,n)=>t+sent(n),0))],
       ['Activités nationales',acts.filter(x=>x.niveau==='nat').length],['Activités locales',acts.filter(x=>x.niveau!=='nat').length],
       ['Présences',acts.reduce((t,x)=>t+x.present.filter(n=>l.some(m=>m.n===n)).length,0)]];
-    return `<div class="big">${l.length}</div><p>membres, dont ${a.length} actifs</p><dl>${rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`
+    return `<div class="big">${l.length}</div><p>membres, dont ${a.length} actifs</p><dl>${rows.filter(([k])=>P().f||!/Cotis|Dons|Financ|recettes|Dépenses|Solde|30 %|jour|retard/.test(k)).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`
     +(user.nat?'<h2>Les sections</h2>'+tbl([['Section','Membres','Solde','30 % dus','Reversés'],...db.sections.map((x,i)=>[x,count(i),F(solde(i)),F(due(i)),F(sent(i))])]):'')},
   members(){return pending()+`<nav><input id="q" placeholder="Nom ou identifiant" aria-label="Rechercher un membre" value="${esc(query)}"><button class="pri" data-a="new">Ajouter un membre</button></nav>`
     +(mine().map(m=>`<button class="row" data-a="open" data-v="${m.n}"><span>${esc(m.prenom+' '+m.nom)}<br><span class="mut">${esc(db.sections[m.section])}, ${m.statut.toLowerCase()}</span></span><span class="id">${mid(m.n)}</span></button>`).join('')||'<p>Aucun membre. Ajoutez le premier.</p>')},
@@ -205,9 +210,9 @@ function render(){
   $('#who').innerHTML=user?`${esc(user.nat?'Bureau national':db.sections[user.section])} <button data-a="out">Se déconnecter</button>`:'';
   if(!user&&view==='adh'){$('#app').innerHTML=adhForm();return}
   if(!user){$('#app').innerHTML=`<img class="hero" src="${LOGO}" alt=""><form id="login">${inp('email','E-mail','','email','required')}${inp('password','Mot de passe','','password','required')}<button class="pri">Se connecter</button></form><p id="msg" role="alert"></p><button class="row" data-a="go" data-v="adh">Demander à adhérer</button>`;return}
-  const tabs=[['home','Tableau de bord'],['members','Membres'],['cotis','Cotisations'],['acts','Activités'],['tres','Trésorerie'],['res','Ressources'],['rap','Rapports'],...(user.nat?[['sections','Sections']]:[])];
-  $('#app').innerHTML=`<nav>${tabs.map(([v,t])=>`<button data-a="go" data-v="${v}" class="${view===v?'pri':''}">${t}</button>`).join('')}</nav>`+views[view]();
-  filter();
+  const tabs=[['home','Tableau de bord'],['members','Membres'],['cotis','Cotisations'],['acts','Activités'],['tres','Trésorerie'],['res','Ressources'],['rap','Rapports'],...(user.nat?[['sections','Sections']]:[]),...(user.nat?[['comptes','Comptes']]:[])];
+  $('#app').innerHTML=`<nav>${tabs.filter(([v])=>P().f||!['cotis','tres'].includes(v)).map(([v,t])=>`<button data-a="go" data-v="${v}" class="${view===v?'pri':''}">${t}</button>`).join('')}</nav>`+views[view]();
+  filter();limit();
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-a]');if(!b)return;const{a,v}=b.dataset;
@@ -238,6 +243,7 @@ document.addEventListener('click',e=>{
   if(a==='sign'){sg=+v;drawn=false}
   if(a==='oksign'&&ac){if(!drawn)return say('Signez dans le cadre avant d’enregistrer.');if(mine().some(m=>m.n===sg)){(ac.sig||={})[sg]=$('#pad').toDataURL();save()}sg=null}
   if(a==='recu'){rc=v;view='recu'}
+  if(a==='actif'){const p=db.profils.find(x=>x.user_id===v);SB.from('profils').update({actif:!p.actif}).eq('user_id',v).then(async({error})=>{if(error)return toast('Erreur : '+error.message);await load();render()});return}
   if(a==='print')print();
   if(a==='void')voiding=v;if(a==='open')voiding=null;
   if(a==='addsec'){db.sections.push('Section '+num(db.sections.length));save()}
@@ -303,7 +309,7 @@ const mrow=m=>{const r={section_id:SID(m.section)};for(const k of ['prenom','nom
 const diff=(a,b)=>Object.fromEntries(Object.entries(b).filter(([k,v])=>a[k]!==v));
 async function load(){
   const[sec,mem,his,pay,ops,acts,pres,dem,res,reg,pro]=await Promise.all([all('sections'),all('membres'),all('historique'),all('paiements'),all('operations'),all('activites'),all('presences','activite_id'),all('demandes'),all('ressources'),all('reglages'),all('profils','user_id')]);
-  db.sid=sec.map(x=>x.id);db.sections=sec.map(x=>x.nom);db.base=reg[0]?.base||'cot';
+  db.sid=sec.map(x=>x.id);db.sections=sec.map(x=>x.nom);db.base=reg[0]?.base||'cot';db.profils=pro;
   db.members=mem.map(m=>({...m,n:m.id,section:IDX(m.section_id),h:[]}));
   const byId=new Map(db.members.map(m=>[m.n,m])),name=id=>pro.find(p=>p.user_id===id)?.nom||'un responsable';
   for(const h of his)byId.get(h.membre_id)?.h.push([h.le.slice(0,10),h.evenement]);
@@ -316,7 +322,7 @@ async function load(){
   db.res=res.map(r=>({...r,niveau:IDX(r.section_id),off:r.retire}));
   mark();
   const me=pro.find(p=>p.user_id===uid&&p.actif);
-  user=me?{nat:['admin','ben'].includes(me.role),section:IDX(me.section_id),role:me.role}:null;
+  user=me?{nat:['admin','ben_president','ben_secretaire','ben_tresorier'].includes(me.role),section:IDX(me.section_id),role:me.role}:null;
   return !!me;
 }
 function save(){
@@ -347,7 +353,18 @@ function save(){
     try{if(user){await load();render()}else if(err&&view==='adh')$('#app').innerHTML='<h2>Demande non envoyée</h2><button data-a="go" data-v="adh">Réessayer</button>'}catch(e){err='Erreur : '+e.message}
     document.body.classList.remove('busy');toast(err||'Enregistré.')});
 }
+const P=()=>({m:!user||user.nat||['responsable','secretaire'].includes(user.role),f:!user||user.nat||['responsable','tresorier'].includes(user.role)});
+function limit(){
+  const{m,f}=P(),rm=s=>document.querySelectorAll('#app '+s).forEach(e=>e.remove());
+  if(!m){['[data-a=new]','[data-a=edit]','[data-a=accept]','[data-a=refuse]','[data-a=renew]','#act','[data-a=ast]','[data-a=sign]','[data-a=oksign]','#res','[data-a=delres]'].forEach(rm);
+    document.querySelectorAll('[data-a=pres]').forEach(e=>e.disabled=true);const p=$('#photo');if(p)p.parentElement.remove()}
+  if(!f)['form.pay','[data-a=void]','#op','[data-a=voidop]'].forEach(rm);
+}
+async function verif(j){$('#org').textContent=ORG;$('header img').src=LOGO;
+  const{data,error}=await SB.rpc('verifier_carte',{j}),c=data?.[0];
+  $('#app').innerHTML=error?'<h2>Vérification impossible</h2><p>Réessayez avec une connexion internet.</p>':!c?'<h2>Carte inconnue</h2>':`<h2>${c.statut==='Actif'?'Carte valide':'Carte non valide : membre '+esc(c.statut.toLowerCase())}</h2>${c.photo?`<img class="ph" src="${esc(c.photo)}" alt="Photo du membre">`:''}<p class="nm">${esc(c.prenom+' '+c.nom)}</p><p>${mid(c.numero)}<br>${esc(c.section)}</p>`}
 async function boot(){
+  const h=location.hash.match(/^#v=([0-9a-f-]{36})$/i);if(h&&SB)return verif(h[1]);
   if(!SB){render();return toast('Connexion internet nécessaire.')}
   try{
     const{data}=await SB.auth.getSession();
