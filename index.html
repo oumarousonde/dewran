@@ -117,13 +117,18 @@ const adhForm=()=>`<h2>Demande d’adhésion</h2><p class="mut">La section valid
 const pending=()=>{const l=db.dem.filter(d=>d.statut==='En attente'&&(user.nat||d.section===user.section));
   return l.length?`<h2>Demandes en attente (${l.length})</h2>`+l.map(d=>{const dup=db.members.some(m=>dkey(m)===dkey(d));return `<p>${esc(d.prenom+' '+d.nom)}, ${fr(d.naissance)}, ${esc(d.tel)}<br><span class="mut">${esc(db.sections[d.section])}${dup?' : déjà membre':''}</span><br>${dup?'':`<button class="pri" data-a="accept" data-v="${d.id}">Valider</button> `}<button data-a="refuse" data-v="${d.id}">Refuser</button></p>`}).join(''):''};
 const FORMS={
-  async signup(v){const{error}=await SB.auth.signUp({email:v.email,password:v.password,options:{data:{demande:'1',nom:v.nom,section:String(db.sid[+v.section])}}});
-    if(error)return say('Compte non créé : vérifiez l’e-mail (déjà utilisé ?) et le mot de passe.');
+  async oubli(v){const{error}=await SB.auth.resetPasswordForEmail(v.email,{redirectTo:location.origin+location.pathname});
+    say(error?explain(error):'Si ce compte existe, un lien vient d’être envoyé. Regardez aussi les spams.')},
+  async nouveau(v){const{error}=await SB.auth.updateUser({password:v.password});if(error)return say(explain(error));
+    await SB.auth.signOut();RECOVERY=false;history.replaceState(null,'',location.pathname);user=null;view='home';render();toast('Mot de passe changé. Connectez-vous.')},
+  async signup(v){const{data,error}=await SB.auth.signUp({email:v.email,password:v.password,options:{data:{demande:'1',nom:v.nom,section:String(db.sid[+v.section])}}});
+    if(error)return say('Compte non créé. '+explain(error));
+    if(data?.user?.identities?.length===0)return say('Cet e-mail a déjà un compte.');
     await SB.auth.signOut();$('#app').innerHTML='<h2>Compte créé</h2><p>Il attend la validation de votre président de section ou du BEN.</p><button data-a="go" data-v="home">Retour</button>'},
   async mdp(v){const{error}=await SB.auth.updateUser({password:v.password});say(error?'Mot de passe non changé.':'Mot de passe changé.')},
   async compte(v){say('Création…');const{error}=await SB.functions.invoke('creer-compte',{body:{email:v.email,mot_de_passe:v.mot_de_passe,nom:v.nom,role:v.role,section_id:v.role.startsWith('ben_')?null:db.sid[+v.section]}});
     if(error)return say('Compte non créé : vérifiez l’e-mail (déjà utilisé ?) et le mot de passe.');await load();render();toast('Compte créé.')},
-  async login(v){const{error}=await SB.auth.signInWithPassword(v);if(error)return say('Connexion refusée : vérifiez l’e-mail et le mot de passe.');view='home';await boot()},
+  async login(v){const{error}=await SB.auth.signInWithPassword(v);if(error)return say(explain(error));view='home';await boot()},
   res(v){db.res.push({...v,niveau:user.nat?(v.niveau==='nat'?'nat':+v.niveau):user.section,id:db.res.length+1});save();render()},
   adh(v){if(v.naissance>today)return say('La date de naissance est dans le futur.');
     db.dem.push({...v,section:+v.section,id:db.dem.length+1,statut:'En attente'});save();
@@ -212,9 +217,10 @@ function filter(){const s=view==='members'||view==='res'?norm(query):'';document
 function render(){
   $('#org').textContent=ORG;$('header img').src=LOGO;
   $('#who').innerHTML=user?`${esc(user.nat?'Bureau national':db.sections[user.section])} <button data-a="out">Se déconnecter</button>`:'';
+  if(!user&&view==='oubli'){$('#app').innerHTML=`<h2>Mot de passe oublié</h2><form id="oubli">${inp('email','E-mail','','email','required autocomplete="username"')}<button class="pri">Recevoir un lien</button></form><p id="msg" role="alert"></p><button data-a="go" data-v="home">Retour</button>`;return}
   if(!user&&view==='signup'){$('#app').innerHTML=signupForm();return}
   if(!user&&view==='adh'){$('#app').innerHTML=adhForm();return}
-  if(!user){$('#app').innerHTML=`<img class="hero" src="${LOGO}" alt=""><form id="login">${inp('email','E-mail','','email','required autocomplete="username"')}${inp('password','Mot de passe','','password','required autocomplete="current-password"')}<button class="pri">Se connecter</button></form><p id="msg" role="alert"></p><button class="row" data-a="go" data-v="adh">Demander à adhérer</button><button class="row" data-a="go" data-v="signup">Responsable : créer mon compte</button>`;return}
+  if(!user){$('#app').innerHTML=`<img class="hero" src="${LOGO}" alt=""><form id="login">${inp('email','E-mail','','email','required autocomplete="username"')}${inp('password','Mot de passe','','password','required autocomplete="current-password"')}<button class="pri">Se connecter</button></form><p id="msg" role="alert"></p><button class="row" data-a="go" data-v="adh">Demander à adhérer</button><button class="row" data-a="go" data-v="signup">Responsable : créer mon compte</button><button class="row" data-a="go" data-v="oubli">Mot de passe oublié ?</button>`;return}
   const tabs=[['home','Tableau de bord'],['members','Membres'],['cotis','Cotisations'],['acts','Activités'],['tres','Trésorerie'],['res','Ressources'],['rap','Rapports'],...(user.nat?[['sections','Sections']]:[]),...(user.nat||user.role==='responsable'?[['comptes','Comptes']]:[])];
   $('#app').innerHTML=`<nav>${tabs.filter(([v])=>P().f||!['cotis','tres'].includes(v)).map(([v,t])=>`<button data-a="go" data-v="${v}" class="${view===v?'pri':''}">${t}</button>`).join('')}</nav>`+views[view]();
   filter();limit();
@@ -306,6 +312,8 @@ document.addEventListener('pointerdown',e=>{if(e.target.id!=='pad')return;pen=tr
 document.addEventListener('pointermove',e=>{if(!pen||e.target.id!=='pad')return;const c=e.target.getContext('2d');c.lineTo(...at(e));c.stroke();drawn=true});
 document.addEventListener('pointerup',()=>pen=false);
 document.addEventListener('pointercancel',()=>pen=false);
+let RECOVERY=location.hash.includes('type=recovery');const EXPIRED=location.hash.includes('error_code=');
+const explain=e=>({signup_disabled:'La création de comptes est fermée pour le moment (réglage Supabase).',user_already_exists:'Cet e-mail a déjà un compte.',email_address_not_authorized:'L’envoi d’e-mails n’est pas encore configuré pour cette adresse.',weak_password:'Mot de passe trop faible.',email_not_confirmed:'Cet e-mail n’est pas encore confirmé.',over_email_send_rate_limit:'Trop de demandes : réessayez dans une heure.',same_password:'Choisissez un mot de passe différent de l’ancien.',invalid_credentials:'E-mail ou mot de passe incorrect.'})[e.code]||'Erreur : '+e.message;
 const SB=window.supabase?.createClient('https://aqxmqhxuvetscpowrrnx.supabase.co','sb_publishable_N5kmb4EDHV0zFPBUgUwziQ_LDBJmMN8');
 const toast=t=>{$('#toast').textContent=t;setTimeout(()=>$('#toast').textContent='',5000)};
 const SID=i=>i==='nat'||i==null?null:db.sid[i],IDX=id=>id==null?'nat':db.sid.indexOf(id),nul=v=>v||null;
@@ -386,10 +394,11 @@ async function boot(){
   if(!SB){render();return toast('Connexion internet nécessaire.')}
   try{
     const{data}=await SB.auth.getSession();
+    if(RECOVERY&&data.session){render();$('#app').innerHTML=`<h2>Nouveau mot de passe</h2><form id="nouveau"><label>Mot de passe (8 caractères ou plus)<input name="password" type="password" minlength="8" autocomplete="new-password" required></label><button class="pri">Enregistrer</button></form><p id="msg" role="alert"></p>`;return}
     if(data.session){uid=data.session.user.id;if(!await load())toast('Votre compte attend la validation.')}
     else{const sec=await all('sections');db.sid=sec.map(x=>x.id);db.sections=sec.map(x=>x.nom);mark()}
   }catch(e){toast('Base injoignable : '+e.message)}
-  render();
+  render();if(EXPIRED)toast('Lien expiré ou déjà utilisé : demandez-en un nouveau.');
 }
 boot();
 </script></body></html>
