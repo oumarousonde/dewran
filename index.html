@@ -47,7 +47,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;p
 <script>
 const ORG='Association Dewran / BF',KEY='dewran-demo-v1',LOGO=document.querySelector('link[rel=icon]').href;
 const CATS=['Élève ou étudiant','Travailleur'],STATS=['Actif','Suspendu','Désactivé'];
-const TARIF={[CATS[0]]:'300 F par mois (3 600 F par an)',[CATS[1]]:'1 000 F par mois, ou 10 000 F par an'};
+const TARIF=c=>RATES[c]?F(RATES[c].mois)+' par mois, ou '+F(RATES[c].an)+' par an':'';
 const today=new Date().toISOString().slice(0,10),YEAR=+today.slice(0,4),MONTH=+today.slice(5,7);
 const $=s=>document.querySelector(s);
 const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ');
@@ -72,6 +72,7 @@ const inp=(name,label,val,type='text',x='')=>`<label>${label}<input name="${name
 const secs=()=>db.sections.map((s,i)=>[i,s]),same=l=>l.map(x=>[x,x]);
 
 const RATES={[CATS[0]]:{mois:300,an:3600},[CATS[1]]:{mois:1000,an:10000}},MODES=['Espèces','Orange Money','Moov Money'];
+const setRates=l=>l.forEach(t=>RATES[t.categorie]={mois:t.mensuel,an:t.annuel});
 const F=n=>n.toLocaleString('fr-FR')+' F';
 const start=(m,y)=>{const a=+m.adhesion.slice(0,4);return y>a?1:y<a?13:+m.adhesion.slice(5,7)};
 const paid=(m,y)=>(m.pay||db.pay).filter(p=>p.m===m.n&&p.year===y&&!p.off).reduce((a,p)=>a+p.months,0);
@@ -84,7 +85,7 @@ const can=p=>user.nat||p.niveau===user.section;
 const status=m=>m.statut!=='Actif'?m.statut:late(m)?`En retard de ${late(m)} mois (${F(late(m)*RATES[m.categorie].mois)})`:'À jour';
 function payBlock(m){if(!P().f)return'';
   const r=RATES[m.categorie],y=target(m),n=left(m,y),allowed=user.nat||!isBen(m);
-  const options=[...(paid(m,y)?[]:[['an','Année complète : '+F(r.an)]]),...Array.from({length:n},(_,i)=>[i+1,`${i+1} mois : ${F((i+1)*r.mois)}`])];
+  const options=[...(paid(m,y)?[]:[['an','Année complète : '+F(r.an)+(start(m,y)>1?' (jusqu’en décembre)':'')]]),...Array.from({length:n},(_,i)=>[i+1,`${i+1} mois : ${F((i+1)*r.mois)}`])];
   return `<h2>Cotisation ${y}</h2><p><b>${status(m)}</b></p><p>${MOIS.map((nom,i)=>i+1<start(m,y)?'':`<span class="${i+1<start(m,y)+paid(m,y)?'id':'mut'}">${nom}</span> `).join('')}</p><p>Total versé : ${F(db.pay.filter(p=>p.m===m.n&&!p.off).reduce((a,p)=>a+p.amount,0))}</p>`
   +(!allowed?'<p>Ce membre cotise au Bureau Exécutif National.</p>':n?`<form class="pay">${sel('months','Période',options,1)}${sel('mode','Moyen de paiement',same(MODES),MODES[0])}<button class="pri">Enregistrer le paiement</button></form>`:'')
   +db.pay.filter(p=>p.m===m.n).reverse().map(p=>`<p>${p.ref} : ${F(p.amount)} (${p.an?'année':p.months+' mois'} ${p.year}, ${p.mode}, ${fr(p.date)}) ${p.off?'':`<button data-a="recu" data-v="${p.ref}">Reçu</button> `}${p.off?`<br><span class="mut">Annulé : ${esc(p.off)}</span>`:can(p)?`<button data-a="void" data-v="${p.ref}">Annuler</button>`:''}</p>`
@@ -141,7 +142,14 @@ const FORMS={
     await SB.auth.signOut();$('#app').innerHTML='<h2>Compte créé</h2><p>Il attend la validation de votre président de section ou du Bureau Exécutif National.</p><button data-a="go" data-v="home">Retour</button>'},
   async mdp(v){const{error}=await SB.auth.updateUser({password:v.password});say(error?'Mot de passe non changé.':'Mot de passe changé.')},
   async compte(v){say('Création…');const{error}=await SB.functions.invoke('creer-compte',{body:{email:v.email,mot_de_passe:v.mot_de_passe,nom:v.nom,role:v.role,section_id:v.role.startsWith('ben_')?null:db.sid[+v.section]}});
-    if(error)return say('Compte non créé : vérifiez l’e-mail (déjà utilisé ?) et le mot de passe.');await load();render();toast('Compte créé.')},
+    if(error){const j=await error.context?.json?.().catch(()=>null);return say(/^(Ce poste|Vous ne)/.test(j?.erreur)?j.erreur:'Compte non créé : vérifiez l’e-mail (déjà utilisé ?) et le mot de passe.')}await load();render();toast('Compte créé.')},
+  async tarifs(v){const l=CATS.map((c,i)=>({c,mensuel:+v['m'+i],annuel:+v['a'+i]})).filter(t=>t.mensuel!==RATES[t.c].mois||t.annuel!==RATES[t.c].an);
+    if(!l.length)return say('Aucun changement.');
+    if(l.some(t=>![t.mensuel,t.annuel].every(n=>Number.isInteger(n)&&n>0)))return say('Montant invalide.');
+    if(!confirm('Confirmer les nouveaux tarifs ?\n'+l.map(t=>`${t.c} : ${F(t.mensuel)} par mois, ${F(t.annuel)} par an`).join('\n')))return;
+    for(const t of l){const{data,error}=await SB.from('tarifs').update({mensuel:t.mensuel,annuel:t.annuel}).eq('categorie',t.c).select('categorie');
+      if(error||!data?.length)return say('Tarif non modifié.')}
+    await load();render();toast('Tarifs enregistrés.')},
   async login(v){const{error}=await SB.auth.signInWithPassword(v);if(error)return say(explain(error));view='home';await boot()},
   res(v){db.res.push({...v,niveau:user.nat?(v.niveau==='nat'?'nat':+v.niveau):user.section,id:db.res.length+1});save();render()},
   adh(v){if(v.naissance>today)return say('La date de naissance est dans le futur.');
@@ -175,9 +183,12 @@ const RAP={
 };
 const ROLES={ben_president:'Président du Bureau Exécutif National',ben_secretaire:'Secrétaire du Bureau Exécutif National',ben_tresorier:'Trésorier du Bureau Exécutif National',responsable:'Président de section',secretaire:'Secrétaire de section',tresorier:'Trésorier de section',admin:'Administrateur'};
 const SR=['responsable','secretaire','tresorier'],bt=()=>user?.role==='ben_tresorier';
+// qui peut créer, valider ou désactiver quel compte (mêmes règles que la base)
+const peutCreer=k=>k!=='admin'&&(user.role==='admin'||SR.includes(k)||(user.role==='ben_president'&&(k==='ben_secretaire'||k==='ben_tresorier')));
 const views={
-  comptes(){const wait=pendingAccounts();if(!user.nat)return wait;return wait+`<h2>Comptes</h2><form id="compte">${inp('nom','Nom et prénom','','text','required')}${inp('email','E-mail','','email','required')}${inp('mot_de_passe','Mot de passe provisoire (8 caractères ou plus)','','text','required minlength="8"')}${sel('role','Rôle',Object.entries(ROLES).filter(([k])=>k!=='admin'&&(user.role==='admin'||SR.includes(k))),'responsable')}${sel('section','Section',secs(),0)}<button class="pri">Créer le compte</button></form><p id="msg" role="alert"></p>`
-    +db.profils.map(p=>`<p><b>${esc(p.nom)}</b><br><span class="mut">${ROLES[p.role]}${p.section_id?', '+esc(db.sections[IDX(p.section_id)]):''}${p.actif?'':' (désactivé)'}</span><br>${p.user_id===uid||!(user.role==='admin'||SR.includes(p.role))?'':`<button data-a="actif" data-v="${esc(p.user_id)}">${p.actif?'Désactiver':'Réactiver'}</button>`}</p>`).join('')},
+  comptes(){const wait=pendingAccounts();if(!user.nat)return wait;return wait+`<h2>Comptes</h2><form id="compte">${inp('nom','Nom et prénom','','text','required')}${inp('email','E-mail','','email','required')}${inp('mot_de_passe','Mot de passe provisoire (8 caractères ou plus)','','text','required minlength="8"')}${sel('role','Rôle',Object.entries(ROLES).filter(([k])=>peutCreer(k)),'responsable')}${sel('section','Section',secs(),0)}<button class="pri">Créer le compte</button></form><p id="msg" role="alert"></p>`
+    +db.profils.map(p=>`<p><b>${esc(p.nom)}</b><br><span class="mut">${ROLES[p.role]}${p.section_id?', '+esc(db.sections[IDX(p.section_id)]):''}${p.actif?'':' (désactivé)'}${p.cree_par?', créé par '+esc(db.profils.find(x=>x.user_id===p.cree_par)?.nom||'—'):''}</span><br>${p.user_id===uid||!(user.role==='admin'||peutCreer(p.role))?'':`<button data-a="actif" data-v="${esc(p.user_id)}">${p.actif?'Désactiver':'Réactiver'}</button>`}</p>`).join('')},
+  tarifs(){return `<h2>Tarifs</h2><p class="mut">Un nouveau prix vaut pour les prochains paiements, y compris les mois en retard. Les paiements déjà enregistrés ne changent pas.</p><form id="tarifs">${CATS.map((c,i)=>inp('m'+i,c+' : par mois (F)',RATES[c].mois,'number','required min="1" step="1"')+inp('a'+i,c+' : par an (F)',RATES[c].an,'number','required min="1" step="1"')).join('')}<button class="pri">Enregistrer</button></form><p id="msg" role="alert"></p>`},
   recu(){const m=mine().find(x=>x.n===cur),p=db.pay.find(x=>x.ref===rc);if(!m||!p||p.m!==m.n||p.off)return views.fiche();
     return `<div class="card"><div class="ch"><img src="${LOGO}" alt=""><div><b>${ORG}</b><br>Reçu ${p.ref}</div></div><div class="cb"><div><div class="nm">${F(p.amount)}</div><p>Reçu de ${esc(m.prenom+' '+m.nom)} (${mid(m.n)})<br>Cotisation : ${p.an?'année':p.months+' mois'} ${p.year}<br>${p.mode}, le ${fr(p.date)}<br>${esc(lvl(p.niveau))}</p></div></div></div><div class="noprint">${window.self===window.top?'<button data-a="print">Imprimer / PDF</button> ':''}<button data-a="open" data-v="${m.n}">Retour à la fiche</button></div>`},
   res(){return `<nav><input id="q" placeholder="Chercher une compétence" aria-label="Chercher" value="${esc(query)}"></nav><form id="res">${inp('nom','Nom et prénom','','text','required')}${inp('tel','Téléphone','','tel')}${inp('profession','Profession','')}${inp('adresse','Adresse','')}${inp('domaine','Domaine d’expertise','','text','required')}${inp('competences','Compétences','')}${user.nat?sel('niveau','Rattachement',[['nat','National'],...secs()],'nat'):''}<button class="pri">Ajouter</button></form>`
@@ -222,7 +233,7 @@ const views={
   members(){return pending()+`<nav><input id="q" placeholder="Nom ou identifiant" aria-label="Rechercher un membre" value="${esc(query)}"><button class="pri" data-a="new">Ajouter un membre</button></nav>`
     +(mine().map(m=>`<button class="row" data-a="open" data-v="${m.n}"><span>${esc(m.prenom+' '+m.nom)}<br><span class="mut">${esc(db.sections[m.section])}, ${m.statut.toLowerCase()}</span></span><span class="id">${mid(m.n)}</span></button>`).join('')||'<p>Aucun membre. Ajoutez le premier.</p>')},
   fiche(){const m=mine().find(x=>x.n===cur);if(!m)return views.members();
-    const rows=[['Section',db.sections[m.section]],['Statut',m.statut],['Catégorie',m.categorie],['Tarif',TARIF[m.categorie]],['Cotise auprès',isBen(m)?'du Bureau Exécutif National (mandat en cours)':'de sa section'],['Sexe',m.sexe==='F'?'Femme':'Homme'],['Naissance',fr(m.naissance)],['Téléphone',m.tel],['Adresse',m.adresse],['Profession',m.profession],['Fonction',m.fonction],['Adhésion',fr(m.adhesion)]];
+    const rows=[['Section',db.sections[m.section]],['Statut',m.statut],['Catégorie',m.categorie],['Tarif',TARIF(m.categorie)],['Cotise auprès',isBen(m)?'du Bureau Exécutif National (mandat en cours)':'de sa section'],['Sexe',m.sexe==='F'?'Femme':'Homme'],['Naissance',fr(m.naissance)],['Téléphone',m.tel],['Adresse',m.adresse],['Profession',m.profession],['Fonction',m.fonction],['Adhésion',fr(m.adhesion)]];
     return `<span class="id">${mid(m.n)}</span><h2>${esc(m.prenom+' '+m.nom)}</h2><dl>${rows.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v||'—')}</dd>`).join('')}</dl><button class="pri" data-a="edit">Modifier la fiche</button> <button data-a="card">Voir la carte de membre</button>${payBlock(m)}<h2>Participations</h2>${db.acts.filter(x=>x.present.includes(m.n)).map(x=>`<p>${fr(x.date)} : ${esc(x.titre)}</p>`).join('')||'<p>Aucune.</p>'}<h2>Historique</h2>${m.h.map(([d,t])=>`<p><span class="mut">${fr(d)}</span><br>${esc(t)}</p>`).join('')}`},
   form(){const m=db.members.find(x=>x.n===cur)||{sexe:'F',categorie:CATS[0],statut:'Actif',adhesion:today,section:user.nat?0:user.section};
     return `<h2>${cur?'Modifier la fiche':'Nouveau membre'}</h2><form>${inp('prenom','Prénom',m.prenom,'text','required')}${inp('nom','Nom',m.nom,'text','required')}${inp('naissance','Date de naissance',m.naissance,'date','required')}${sel('sexe','Sexe',[['F','Femme'],['M','Homme']],m.sexe)}${inp('tel','Téléphone',m.tel,'tel')}${inp('adresse','Adresse',m.adresse)}${inp('profession','Profession',m.profession)}${sel('categorie','Catégorie',same(CATS),m.categorie)}${inp('adhesion','Date d’adhésion',m.adhesion,'date','required')}${sel('statut','Statut',same(STATS),m.statut)}${inp('fonction','Fonction',m.fonction)}${user.nat?sel('section','Section',secs(),m.section)+inp('debut','Mandat au Bureau Exécutif National : début',m.debut,'date')+inp('fin','Mandat : fin',m.fin,'date'):''}<button class="pri">Enregistrer</button></form><p id="msg" role="alert"></p>`},
@@ -237,7 +248,7 @@ function render(){
   if(!user&&view==='consult'){$('#app').innerHTML=consultForm();return}
   if(!user&&view==='adh'){$('#app').innerHTML=adhForm();return}
   if(!user){$('#app').innerHTML=`<img class="hero" src="${LOGO}" alt=""><form id="login">${inp('email','E-mail','','email','required autocomplete="username"')}${inp('password','Mot de passe','','password','required autocomplete="current-password"')}<button class="pri">Se connecter</button></form><p id="msg" role="alert"></p><button class="row" data-a="go" data-v="consult">Voir les activités et ma cotisation</button><button class="row" data-a="go" data-v="adh">Demander à adhérer</button><button class="row" data-a="go" data-v="signup">Responsable : créer mon compte</button><button class="row" data-a="go" data-v="oubli">Mot de passe oublié ?</button>`;return}
-  const tabs=[['home','Tableau de bord'],['members','Membres'],['cotis','Cotisations'],['acts','Activités'],['tres','Trésorerie'],['res','Ressources'],['rap','Rapports'],...(user.nat&&!bt()?[['sections','Sections']]:[]),...((user.nat&&!bt())||user.role==='responsable'?[['comptes','Comptes']]:[])];
+  const tabs=[['home','Tableau de bord'],['members','Membres'],['cotis','Cotisations'],['acts','Activités'],['tres','Trésorerie'],['res','Ressources'],['rap','Rapports'],...(['ben_president','admin'].includes(user.role)?[['tarifs','Tarifs']]:[]),...(user.nat&&!bt()?[['sections','Sections']]:[]),...((user.nat&&!bt())||user.role==='responsable'?[['comptes','Comptes']]:[])];
   $('#app').innerHTML=`<nav>${tabs.filter(([v])=>P().f||!['cotis','tres'].includes(v)).map(([v,t])=>`<button data-a="go" data-v="${v}" class="${view===v?'pri':''}">${t}</button>`).join('')}</nav>`+views[view]();
   filter();limit();
 }
@@ -270,9 +281,9 @@ document.addEventListener('click',e=>{
   if(a==='sign'){sg=+v;drawn=false}
   if(a==='oksign'&&ac){if(!drawn)return say('Signez dans le cadre avant d’enregistrer.');if(mine().some(m=>m.n===sg)){(ac.sig||={})[sg]=$('#pad').toDataURL();save()}sg=null}
   if(a==='recu'){rc=v;view='recu'}
-  if(a==='okc'){const d=db.dc.find(x=>x.user_id===v),r=$(`[name="r_${v}"]`).value;SB.rpc('valider_compte',{u:v,r,s:d.section_id}).then(async({error})=>{await load();render();toast(error?'Validation refusée.':'Compte validé.')});return}
+  if(a==='okc'){const d=db.dc.find(x=>x.user_id===v),r=$(`[name="r_${v}"]`).value;SB.rpc('valider_compte',{u:v,r,s:d.section_id}).then(async({error})=>{await load();render();toast(error?(error.code==='23505'?'Ce poste a déjà un compte actif : désactivez d’abord l’ancien.':'Validation refusée.'):'Compte validé.')});return}
   if(a==='noc'){SB.from('demandes_comptes').delete().eq('user_id',v).then(async()=>{await load();render()});return}
-  if(a==='actif'){const p=db.profils.find(x=>x.user_id===v);SB.from('profils').update({actif:!p.actif}).eq('user_id',v).select('user_id').then(async({data,error})=>{if(error||!data?.length)return toast('Action non autorisée.');await load();render()});return}
+  if(a==='actif'){const p=db.profils.find(x=>x.user_id===v);SB.from('profils').update({actif:!p.actif}).eq('user_id',v).select('user_id').then(async({data,error})=>{if(error||!data?.length)return toast(error?.code==='23505'?'Ce poste a déjà un compte actif.':'Action non autorisée.');await load();render()});return}
   if(a==='print')print();
   if(a==='void')voiding=v;if(a==='open')voiding=null;
   if(a==='addsec'){db.sections.push('Section '+num(db.sections.length));save()}
@@ -339,7 +350,7 @@ const mark=()=>{snap=new Map();[db.members,db.pay,db.ops,db.acts,db.dem,db.res].
 const mrow=m=>{const r={section_id:SID(m.section)};for(const k of ['prenom','nom','sexe','naissance','categorie','statut','adhesion','tel','adresse','profession','fonction','debut','fin','photo','carte'])if(m[k]!==undefined)r[k]=['naissance','adhesion','debut','fin','carte','photo','sexe'].includes(k)?nul(m[k]):m[k]??'';return r};
 const diff=(a,b)=>Object.fromEntries(Object.entries(b).filter(([k,v])=>a[k]!==v));
 async function load(){
-  const[sec,mem,his,pay,ops,acts,pres,dem,res,reg,pro]=await Promise.all([all('sections'),all('membres'),all('historique'),all('paiements'),all('operations'),all('activites'),all('presences','activite_id'),all('demandes'),all('ressources'),all('reglages'),all('profils','user_id')]);db.dc=await all('demandes_comptes','user_id');
+  const[sec,mem,his,pay,ops,acts,pres,dem,res,reg,pro,tar]=await Promise.all([all('sections'),all('membres'),all('historique'),all('paiements'),all('operations'),all('activites'),all('presences','activite_id'),all('demandes'),all('ressources'),all('reglages'),all('profils','user_id'),all('tarifs','categorie')]);setRates(tar);db.dc=await all('demandes_comptes','user_id');
   db.sid=sec.map(x=>x.id);db.sections=sec.map(x=>x.nom);db.base=reg[0]?.base||'cot';db.profils=pro;
   db.members=mem.map(m=>({...m,n:m.id,section:IDX(m.section_id),h:[]}));
   const byId=new Map(db.members.map(m=>[m.n,m])),name=id=>pro.find(p=>p.user_id===id)?.nom||'un responsable';
@@ -403,7 +414,7 @@ let th;try{th=localStorage.getItem('theme')}catch{}setTheme(th==='light'?'light'
 const MDP=`<h2>Mon mot de passe</h2><form id="mdp"><label>Nouveau mot de passe<input name="password" type="password" minlength="8" autocomplete="new-password" required></label><button>Changer</button></form><p id="msg" role="alert"></p>`;
 const consultForm=()=>`<h2>Activités et cotisation</h2><p class="mut">Pour les membres. Votre identifiant est sur votre carte.</p><form id="consult">${inp('num','Identifiant','','text','required placeholder="MEM-000001" autocapitalize="characters" autocomplete="off"')}${inp('naissance','Date de naissance','','date','required')}<button class="pri">Voir</button></form><p id="msg" role="alert"></p><div id="liste"></div><button data-a="go" data-v="home">Retour</button>`;
 const signupForm=()=>`<h2>Créer mon compte</h2><p class="mut">Pour les responsables. Un président de section ou le Bureau Exécutif National doit ensuite valider.</p><form id="signup">${inp('nom','Nom et prénom','','text','required autocomplete="name"')}${inp('email','E-mail','','email','required autocomplete="username"')}${inp('password','Mot de passe (8 caractères ou plus)','','password','required minlength="8" autocomplete="new-password"')}${sel('section','Section',secs(),0)}<button class="pri">Envoyer</button></form><p id="msg" role="alert"></p><button data-a="go" data-v="home">Retour</button>`;
-function pendingAccounts(){const opts=Object.entries(ROLES).filter(([k])=>k!=='admin'&&(user.role==='admin'||(user.nat?SR.includes(k):k==='secretaire'||k==='tresorier')));
+function pendingAccounts(){const opts=Object.entries(ROLES).filter(([k])=>k!=='admin'&&(user.nat?peutCreer(k):k==='secretaire'||k==='tresorier'));
   return '<h2>Comptes en attente</h2>'+((db.dc||[]).map(d=>`<p><b>${esc(d.nom)}</b><br><span class="mut">${esc(d.email)}, ${esc(d.section_id?db.sections[IDX(d.section_id)]:'')}</span></p><nav><select name="r_${esc(d.user_id)}" aria-label="Rôle">${opts.map(([k,t])=>`<option value="${k}" ${k==='secretaire'?'selected':''}>${t}</option>`).join('')}</select><button class="pri" data-a="okc" data-v="${esc(d.user_id)}">Valider</button><button data-a="noc" data-v="${esc(d.user_id)}">Refuser</button></nav>`).join('')||'<p>Aucun compte en attente.</p>')}
 async function verif(j){$('#org').textContent=ORG;$('header img').src=LOGO;
   const{data,error}=await SB.rpc('verifier_carte',{j}),c=data?.[0];
@@ -415,7 +426,7 @@ async function boot(){
     const{data}=await SB.auth.getSession();
     if(RECOVERY&&data.session){render();$('#app').innerHTML=`<h2>Nouveau mot de passe</h2><form id="nouveau"><label>Mot de passe (8 caractères ou plus)<input name="password" type="password" minlength="8" autocomplete="new-password" required></label><button class="pri">Enregistrer</button></form><p id="msg" role="alert"></p>`;return}
     if(data.session){uid=data.session.user.id;if(!await load())toast('Votre compte attend la validation.')}
-    else{const sec=await all('sections');db.sid=sec.map(x=>x.id);db.sections=sec.map(x=>x.nom);mark()}
+    else{const[sec,tar]=await Promise.all([all('sections'),all('tarifs','categorie')]);setRates(tar);db.sid=sec.map(x=>x.id);db.sections=sec.map(x=>x.nom);mark()}
   }catch(e){toast('Base injoignable : '+e.message)}
   render();if(EXPIRED)toast('Lien expiré ou déjà utilisé : demandez-en un nouveau.');
 }
